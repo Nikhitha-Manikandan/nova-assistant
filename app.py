@@ -16,7 +16,7 @@ database.init_db()
 hits = defaultdict(deque)
 LIMIT = 20      # messages allowed
 WINDOW = 60     # per this many seconds
-
+RECIPE_WORDS = ["recipe", "how to cook", "how to make", "how do i cook", "how do i make", "ingredients for"]
 
 def too_many_requests(key):
     now = time.time()
@@ -46,7 +46,16 @@ def chat():
     ip = request.headers.get("X-Forwarded-For", request.remote_addr or "unknown").split(",")[0].strip()
     if too_many_requests(ip):
         return jsonify({"reply": "You are sending messages too fast. Please wait a minute.", "open_url": None}), 429
-
+    lowered = message.lower()
+    is_note = lowered.startswith("add note") or lowered.startswith("add reminder")
+    if not is_note and any(w in lowered for w in RECIPE_WORDS):
+        recipe = ask_llm(message, user_id, detailed=True)
+        database.log_command(user_id, message, recipe)
+        return jsonify({
+            "reply": recipe,
+            "open_url": None,
+            "speak": "Here is the recipe. You can read the steps on the screen.",
+        })
     reply, url = handle_command(message.lower(), user_id)
     if reply is None:
         reply = ask_llm(message, user_id)

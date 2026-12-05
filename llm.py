@@ -23,11 +23,20 @@ SYSTEM_PROMPT = (
     "guess the most likely meaning, or ask them to repeat."
 )
 
+RECIPE_PROMPT = (
+    "You are Nova, a friendly cooking assistant. The user wants a recipe. "
+    "Reply in plain text only, with no asterisks, no hash symbols and no emojis. "
+    "Use this layout: the dish name on the first line, then a line saying 'Ingredients:' "
+    "followed by one ingredient per line starting with a dash, then a line saying 'Steps:' "
+    "followed by numbered steps, one per line. Keep it under 12 steps and mention "
+    "the cooking time at the end. Use simple language."
+)
+
 # One conversation history per user: {user_id: [lines]}
 histories = {}
 
 
-def ask_llm(question, user_id):
+def ask_llm(question, user_id, detailed=False):
     """Send the question to Gemini and return the reply text."""
     if client is None:
         return "My AI brain is not set up yet."
@@ -36,7 +45,8 @@ def ask_llm(question, user_id):
     history.append(f"User: {question}")
 
     today = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A, %d %B %Y")
-    prompt = (SYSTEM_PROMPT
+    base = RECIPE_PROMPT if detailed else SYSTEM_PROMPT
+    prompt = (base
               + f"\n\nToday's date is {today}."
               + "\n\nConversation so far:\n" + "\n".join(history[-6:]) + "\nNova:")
 
