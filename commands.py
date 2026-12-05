@@ -1,11 +1,12 @@
 import datetime
+from zoneinfo import ZoneInfo
 import random
 import requests
 import database
 from urllib.parse import quote
 
 HEADERS = {"User-Agent": "NovaVoiceAssistant/1.0 (student learning project)"}
-
+IST = ZoneInfo("Asia/Kolkata")
 JOKES = [
     "Why do programmers prefer dark mode? Because light attracts bugs.",
     "Why did the developer go broke? Because he used up all his cache.",
@@ -119,13 +120,13 @@ def handle_command(command, user_id):
             return "No history yet.", None
         return "Your last commands were: " + ". ".join(items), None
 
-    # ----- Time and date -----
+    # ----- Time and date (India time) -----
     if "time" in command:
-        now = datetime.datetime.now().strftime("%I:%M %p")
+        now = datetime.datetime.now(IST).strftime("%I:%M %p")
         return f"The time is {now}", None
 
     if "date" in command or "today" in command:
-        today = datetime.datetime.now().strftime("%A, %d %B %Y")
+        today = datetime.datetime.now(IST).strftime("%A, %d %B %Y")
         return f"Today is {today}", None
 
     # ----- Open websites (the browser opens the link) -----

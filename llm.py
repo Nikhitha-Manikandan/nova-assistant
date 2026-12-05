@@ -1,5 +1,6 @@
 import os
 import datetime
+from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from google import genai
 
@@ -34,7 +35,7 @@ def ask_llm(question, user_id):
     history = histories.setdefault(user_id, [])
     history.append(f"User: {question}")
 
-    today = datetime.datetime.now().strftime("%A, %d %B %Y")
+    today = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A, %d %B %Y")
     prompt = (SYSTEM_PROMPT
               + f"\n\nToday's date is {today}."
               + "\n\nConversation so far:\n" + "\n".join(history[-6:]) + "\nNova:")
