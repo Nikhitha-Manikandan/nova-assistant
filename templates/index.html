@@ -149,6 +149,11 @@
   const voiceToggle = document.getElementById("voiceToggle");
 
   let voiceOn = true;
+  let conversationOn = false;   // true while the mic conversation is running
+  let speaking = false;         // Nova is talking
+  let waiting = false;          // waiting for the server reply
+  let listening = false;        // the mic is open
+  let silentTries = 0;          // how many times in a row nobody spoke
 
   // Each browser gets its own private id, so friends never see each other's notes
   let userId = null;
@@ -165,7 +170,7 @@
   function addMessage(text, who, url) {
     const div = document.createElement("div");
     div.className = "msg " + who;
-    div.textContent = text;          // textContent keeps it safe from injected HTML
+    div.textContent = text;
     if (url) {
       const br = document.createElement("br");
       const link = document.createElement("a");
@@ -180,14 +185,21 @@
     chat.scrollTop = chat.scrollHeight;
   }
 
-  function speak(text) {
-    if (!voiceOn || !("speechSynthesis" in window)) return;
+  // Speak the text, then call onDone when Nova has finished talking
+  function speak(text, onDone) {
+    const done = () => { speaking = false; if (onDone) onDone(); };
+    if (!voiceOn || !("speechSynthesis" in window)) { done(); return; }
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = "en-IN";
     utter.rate = 1;
+    utter.onend = done;
+    utter.onerror = done;
+    speaking = true;
     window.speechSynthesis.speak(utter);
   }
+
+  const STOP_PHRASES = /^(stop|stop listening|goodbye|good bye|bye|that's all|that is all|exit)[.!]?$/i;
 
   async function sendMessage(text) {
     text = text.trim();
@@ -195,9 +207,20 @@
 
     addMessage(text, "user");
     textInput.value = "";
+
+    // Voice command to end the conversation
+    if (conversationOn && STOP_PHRASES.test(text)) {
+      stopConversation();
+      addMessage("Okay, I have stopped listening. Tap the mic to talk again.", "nova");
+      speak("Okay, I have stopped listening.");
+      return;
+    }
+
+    waiting = true;
     sendBtn.disabled = true;
     statusEl.textContent = "Nova is thinking...";
 
+    let reply = "";
     try {
       const response = await fetch("/chat", {
         method: "POST",
@@ -205,18 +228,21 @@
         body: JSON.stringify({ message: text, user_id: userId })
       });
       const data = await response.json();
+      reply = data.reply;
       addMessage(data.reply, "nova", data.open_url);
-      speak(data.reply);
-      if (data.open_url) {
-        window.open(data.open_url, "_blank");   // some browsers block this, so the link above is the backup
-      }
+      if (data.open_url) window.open(data.open_url, "_blank");
     } catch (error) {
-      addMessage("Sorry, I cannot reach the server right now.", "nova");
+      reply = "Sorry, I cannot reach the server right now.";
+      addMessage(reply, "nova");
     }
 
+    waiting = false;
     statusEl.textContent = "";
     sendBtn.disabled = false;
-    textInput.focus();
+
+    // Speak the reply, then listen again if the conversation is still on
+    speak(reply, () => { if (conversationOn) setTimeout(startListening, 400); });
+    if (!conversationOn) textInput.focus();
   }
 
   // ----- Typing -----
@@ -229,59 +255,105 @@
   voiceToggle.addEventListener("click", () => {
     voiceOn = !voiceOn;
     voiceToggle.textContent = voiceOn ? "🔊 Voice on" : "🔇 Voice off";
-    if (!voiceOn && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (!voiceOn && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      speaking = false;
+    }
   });
 
-  // ----- Microphone -----
+  // ----- Microphone: continuous conversation -----
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognition = null;
+
+  function startListening() {
+    if (!recognition || !conversationOn || speaking || waiting || listening) return;
+    try {
+      recognition.start();
+    } catch (e) {
+      // already started, ignore
+    }
+  }
+
+  function stopConversation() {
+    conversationOn = false;
+    silentTries = 0;
+    micBtn.classList.remove("listening");
+    if (recognition) { try { recognition.abort(); } catch (e) {} }
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    speaking = false;
+    statusEl.textContent = "";
+    micBtn.title = "Tap to start a conversation";
+  }
 
   if (!SpeechRecognition) {
     micBtn.disabled = true;
     micBtn.title = "Voice input is not supported in this browser";
     statusEl.textContent = "Voice input works in Chrome or Edge. You can still type.";
   } else {
-    const recognition = new SpeechRecognition();
+    recognition = new SpeechRecognition();
     recognition.lang = "en-IN";
+    recognition.continuous = false;       // one phrase at a time, we restart it ourselves
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
 
+    micBtn.title = "Tap to start a conversation";
     micBtn.addEventListener("click", () => {
-      if (micBtn.classList.contains("listening")) {
-        recognition.stop();
-        return;
-      }
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-      try {
-        recognition.start();
-      } catch (e) {
-        // already started, ignore
+      if (conversationOn) {
+        stopConversation();
+        addMessage("Conversation stopped. Tap the mic to start again.", "nova");
+      } else {
+        conversationOn = true;
+        silentTries = 0;
+        micBtn.title = "Tap to stop the conversation";
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        speaking = false;
+        startListening();
       }
     });
 
     recognition.onstart = () => {
+      listening = true;
       micBtn.classList.add("listening");
-      statusEl.textContent = "Listening... speak now";
+      statusEl.textContent = "Listening... speak now (tap the mic to stop)";
     };
+
     recognition.onresult = (event) => {
-      const heard = event.results[0][0].transcript;
-      sendMessage(heard);
+      silentTries = 0;
+      listening = false;
+      sendMessage(event.results[0][0].transcript);
     };
+
     recognition.onerror = (event) => {
-      if (event.error === "not-allowed") {
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        stopConversation();
         statusEl.textContent = "Microphone blocked. Click the lock icon in the address bar and allow the microphone.";
+      } else if (event.error === "network") {
+        stopConversation();
+        statusEl.textContent = "Voice problem: network. Check your internet and use Chrome or Edge.";
       } else if (event.error === "no-speech") {
-        statusEl.textContent = "I did not hear anything. Tap the mic and try again.";
-      } else {
-        statusEl.textContent = "Voice problem: " + event.error;
+        silentTries += 1;
       }
+      // "aborted" and other small errors are ignored
     };
+
     recognition.onend = () => {
+      listening = false;
       micBtn.classList.remove("listening");
+      if (!conversationOn) return;
+
+      if (silentTries >= 3) {
+        stopConversation();
+        addMessage("I did not hear anything, so I stopped listening. Tap the mic to continue.", "nova");
+        statusEl.textContent = "";
+        return;
+      }
+      // If nobody spoke, listen again. If a reply is coming, sendMessage restarts the mic later.
+      if (!speaking && !waiting) setTimeout(startListening, 300);
     };
   }
 
   // ----- Greeting -----
-  addMessage("Hi, I am Nova, an AI voice assistant. Tap the mic or type to talk to me. Try: what is the time, add note buy milk, or tell me something interesting about space.", "nova");
+  addMessage("Hi, I am Nova, an AI voice assistant. Tap the mic to start a conversation, and say stop or tap the mic again to end it. You can also type. Try: what is the time, add note buy milk, or tell me something interesting about space.", "nova");
 </script>
 </body>
 </html>
