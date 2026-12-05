@@ -47,3 +47,4 @@ Python, Flask, SQLite, Google Gemini API, HTML, CSS, JavaScript, Gunicorn, Rende
 - Restaurant order mode with Pandas export
 
 Built by Nikhitha Manikandan. The terminal version is in the [voice_assistant repository](https://github.com/Nikhitha-Manikandan/nova-voice-assistant).
+**Web version:** https://github.com/Nikhitha-Manikandan/nova-assistant (live demo inside)
