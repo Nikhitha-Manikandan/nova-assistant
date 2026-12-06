@@ -48,6 +48,14 @@ SITES = {
     "github": "https://github.com",
 }
 
+LANG_RULES = {
+    "en": "",
+    "ta": (" LANGUAGE: The user speaks Tamil. Reply only in Tamil script, in simple spoken Tamil. "
+           "When you call search_wikipedia, give the topic in English. Never mention tool names."),
+    "hi": (" LANGUAGE: The user speaks Hindi. Reply only in Hindi, in Devanagari script, in simple spoken Hindi. "
+           "When you call search_wikipedia, give the topic in English. Never mention tool names."),
+}
+
 # One conversation history per user: {user_id: [lines]}
 histories = {}
 
@@ -113,7 +121,7 @@ def make_tools(user_id, used, links):
             read_reminders, get_current_time, search_wikipedia, open_website]
 
 
-def ask_llm(question, user_id, detailed=False):
+def ask_llm(question, user_id, detailed=False, lang="en"):
     """Returns (reply_text, url_to_open_or_None, list_of_tools_used)."""
     if client is None:
         return "My AI brain is not set up yet.", None, []
@@ -125,13 +133,14 @@ def ask_llm(question, user_id, detailed=False):
     contents = (f"Today's date is {today}.\n\nConversation so far:\n"
                 + "\n".join(history[-6:]) + "\nNova:")
 
+    rules = LANG_RULES.get(lang, "")
     used, links = [], []
     try:
         if detailed:
-            config = types.GenerateContentConfig(system_instruction=RECIPE_PROMPT)
+            config = types.GenerateContentConfig(system_instruction=RECIPE_PROMPT + rules)
         else:
             config = types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
+                system_instruction=SYSTEM_PROMPT + rules,
                 tools=make_tools(user_id, used, links),
             )
         response = client.models.generate_content(

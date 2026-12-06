@@ -60,6 +60,17 @@
     cursor: pointer;
     font-size: 13px;
   }
+    .controls { display: flex; gap: 8px; align-items: center; }
+  #langSelect {
+    border: 1px solid rgba(128,128,128,0.35);
+    background: transparent;
+    color: var(--text);
+    padding: 6px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  #langSelect option { background: var(--card); color: var(--text); }
   main {
     flex: 1;
     overflow-y: auto;
@@ -134,7 +145,14 @@
 <div class="app">
   <header>
     <div class="title">Nova <span>AI voice assistant</span></div>
-    <button id="voiceToggle" type="button">🔊 Voice on</button>
+        <div class="controls">
+      <select id="langSelect" title="Language">
+        <option value="en">English</option>
+        <option value="ta">தமிழ்</option>
+        <option value="hi">हिन्दी</option>
+      </select>
+      <button id="voiceToggle" type="button">🔊 Voice on</button>
+    </div>
   </header>
 
   <main id="chat"></main>
@@ -161,6 +179,38 @@
   let waiting = false;          // waiting for the server reply
   let listening = false;        // the mic is open
   let silentTries = 0;          // how many times in a row nobody spoke
+
+  
+  // ----- Languages -----
+  const LANGS = {
+    en: { speech: "en-IN", name: "English" },
+    ta: { speech: "ta-IN", name: "Tamil" },
+    hi: { speech: "hi-IN", name: "Hindi" }
+  };
+  let currentLang = "en";
+  try {
+    const saved = localStorage.getItem("nova_lang");
+    if (saved && LANGS[saved]) currentLang = saved;
+  } catch (e) {}
+
+  const langSelect = document.getElementById("langSelect");
+  langSelect.value = currentLang;
+
+  // Warm up the list of voices (some browsers load it late)
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.getVoices();
+    window.speechSynthesis.onvoiceschanged = () => {};
+  }
+
+  function findVoice(speechLang) {
+    if (!("speechSynthesis" in window)) return null;
+    const wanted = speechLang.toLowerCase();
+    const prefix = wanted.split("-")[0];
+    const voices = window.speechSynthesis.getVoices();
+    const norm = (v) => v.lang.toLowerCase().replace("_", "-");
+    return voices.find(v => norm(v) === wanted)
+        || voices.find(v => norm(v).startsWith(prefix)) || null;
+  }
 
   // Each browser gets its own private id, so friends never see each other's notes
   let userId = null;
@@ -196,6 +246,27 @@
   function speak(text, onDone) {
     const done = () => { speaking = false; if (onDone) onDone(); };
     if (!voiceOn || !("speechSynthesis" in window)) { done(); return; }
+
+    const cfg = LANGS[currentLang];
+    const voice = findVoice(cfg.speech);
+    if (!voice && currentLang !== "en") {
+      statusEl.textContent = "No " + cfg.name + " voice on this device, so I will only show text.";
+      done();
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = cfg.speech;
+    if (voice) utter.voice = voice;
+    utter.rate = 1;
+    utter.onend = done;
+    utter.onerror = done;
+    speaking = true;
+    window.speechSynthesis.speak(utter);
+  }  function speak(text, onDone) {
+    const done = () => { speaking = false; if (onDone) onDone(); };
+    if (!voiceOn || !("speechSynthesis" in window)) { done(); return; }
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = "en-IN";
@@ -206,7 +277,7 @@
     window.speechSynthesis.speak(utter);
   }
 
-  const STOP_PHRASES = /^(stop|stop listening|goodbye|good bye|bye|that's all|that is all|exit)[.!]?$/i;
+  const STOP_PHRASES = /^(stop|stop listening|goodbye|good bye|bye|that's all|that is all|exit|நிறுத்து|நிறுத்துங்கள்|போதும்|बस|रुको|बंद करो)[.!।]?$/i;
 
   async function sendMessage(text) {
     text = text.trim();
@@ -233,7 +304,7 @@
       const response = await fetch("/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text, user_id: userId })
+        body: JSON.stringify({ message: text, user_id: userId, lang: currentLang })
       });
       const data = await response.json();
       reply = data.reply;
@@ -308,7 +379,7 @@
     statusEl.textContent = "Voice input works in Chrome or Edge. You can still type.";
   } else {
     recognition = new SpeechRecognition();
-    recognition.lang = "en-IN";
+    recognition.lang = LANGS[currentLang].speech;
     recognition.continuous = false;       // one phrase at a time, we restart it ourselves
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
@@ -368,6 +439,21 @@
       if (!speaking && !waiting) setTimeout(startListening, 300);
     };
   }
+    // ----- Language switch -----
+  const HELLO = {
+    en: "Language set to English. Tap the mic to talk.",
+    ta: "வணக்கம்! நான் நோவா. மைக்கைத் தட்டி தமிழில் பேசுங்கள்.",
+    hi: "नमस्ते! मैं नोवा हूँ। माइक दबाकर हिंदी में बोलिए।"
+  };
+
+  langSelect.addEventListener("change", () => {
+    currentLang = langSelect.value;
+    try { localStorage.setItem("nova_lang", currentLang); } catch (e) {}
+    stopConversation();
+    if (recognition) recognition.lang = LANGS[currentLang].speech;
+    addMessage(HELLO[currentLang], "nova");
+    speak(HELLO[currentLang]);
+  });
 
   // ----- Greeting -----
   addMessage("Hi, I am Nova, an AI voice assistant. Tap the mic to start a conversation, and say stop or tap the mic again to end it. You can also type. Try: what is the time, add note buy milk, or tell me something interesting about space.", "nova");
