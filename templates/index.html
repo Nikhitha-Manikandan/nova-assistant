@@ -51,16 +51,7 @@
   }
   .title { font-size: 20px; font-weight: 700; }
   .title span { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 8px; }
-  #voiceToggle {
-    border: 1px solid rgba(128,128,128,0.35);
-    background: transparent;
-    color: var(--text);
-    padding: 6px 12px;
-    border-radius: 999px;
-    cursor: pointer;
-    font-size: 13px;
-  }
-    .controls { display: flex; gap: 8px; align-items: center; }
+  .controls { display: flex; gap: 8px; align-items: center; }
   #langSelect {
     border: 1px solid rgba(128,128,128,0.35);
     background: transparent;
@@ -71,6 +62,15 @@
     cursor: pointer;
   }
   #langSelect option { background: var(--card); color: var(--text); }
+  #voiceToggle {
+    border: 1px solid rgba(128,128,128,0.35);
+    background: transparent;
+    color: var(--text);
+    padding: 6px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    font-size: 13px;
+  }
   main {
     flex: 1;
     overflow-y: auto;
@@ -80,13 +80,13 @@
     gap: 10px;
   }
   .msg {
-    white-space: pre-wrap;
     max-width: 82%;
     padding: 10px 14px;
     border-radius: 16px;
     line-height: 1.45;
     font-size: 15px;
     word-wrap: break-word;
+    white-space: pre-wrap;
   }
   .msg.user {
     align-self: flex-end;
@@ -100,7 +100,7 @@
     border-bottom-left-radius: 4px;
   }
   .msg a { color: var(--accent); font-weight: 600; display: inline-block; margin-top: 6px; }
-    .chip {
+  .chip {
     align-self: flex-start;
     margin: -4px 0 0 6px;
     font-size: 12px;
@@ -145,7 +145,7 @@
 <div class="app">
   <header>
     <div class="title">Nova <span>AI voice assistant</span></div>
-        <div class="controls">
+    <div class="controls">
       <select id="langSelect" title="Language">
         <option value="en">English</option>
         <option value="ta">தமிழ்</option>
@@ -159,7 +159,7 @@
   <div id="status"></div>
 
   <footer>
-    <button id="micBtn" type="button" title="Tap and speak">🎤</button>
+    <button id="micBtn" type="button" title="Tap to start a conversation">🎤</button>
     <input id="textInput" type="text" placeholder="Type a message or tap the mic..." autocomplete="off">
     <button id="sendBtn" type="button">Send</button>
   </footer>
@@ -172,6 +172,7 @@
   const sendBtn = document.getElementById("sendBtn");
   const micBtn = document.getElementById("micBtn");
   const voiceToggle = document.getElementById("voiceToggle");
+  const langSelect = document.getElementById("langSelect");
 
   let voiceOn = true;
   let conversationOn = false;   // true while the mic conversation is running
@@ -179,8 +180,8 @@
   let waiting = false;          // waiting for the server reply
   let listening = false;        // the mic is open
   let silentTries = 0;          // how many times in a row nobody spoke
+  let currentAudio = null;      // the MP3 that is playing (Tamil and Hindi)
 
-  
   // ----- Languages -----
   const LANGS = {
     en: { speech: "en-IN", name: "English" },
@@ -192,25 +193,7 @@
     const saved = localStorage.getItem("nova_lang");
     if (saved && LANGS[saved]) currentLang = saved;
   } catch (e) {}
-
-  const langSelect = document.getElementById("langSelect");
   langSelect.value = currentLang;
-
-  // Warm up the list of voices (some browsers load it late)
-  if ("speechSynthesis" in window) {
-    window.speechSynthesis.getVoices();
-    window.speechSynthesis.onvoiceschanged = () => {};
-  }
-
-  function findVoice(speechLang) {
-    if (!("speechSynthesis" in window)) return null;
-    const wanted = speechLang.toLowerCase();
-    const prefix = wanted.split("-")[0];
-    const voices = window.speechSynthesis.getVoices();
-    const norm = (v) => v.lang.toLowerCase().replace("_", "-");
-    return voices.find(v => norm(v) === wanted)
-        || voices.find(v => norm(v).startsWith(prefix)) || null;
-  }
 
   // Each browser gets its own private id, so friends never see each other's notes
   let userId = null;
@@ -242,32 +225,65 @@
     chat.scrollTop = chat.scrollHeight;
   }
 
+  function stopAudio() {
+    if (currentAudio) {
+      try { currentAudio.pause(); } catch (e) {}
+      currentAudio = null;
+    }
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    speaking = false;
+  }
+
+  // Tamil and Hindi: the server makes an MP3 and the page plays it
+  async function speakWithServer(text, onDone) {
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      speaking = false;
+      statusEl.textContent = "";
+      if (onDone) onDone();
+    };
+    try {
+      speaking = true;
+      statusEl.textContent = "Nova is speaking...";
+      console.log("Asking the server for a " + currentLang + " voice...");
+      const response = await fetch("/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text, lang: currentLang })
+      });
+      if (!response.ok) throw new Error("tts status " + response.status);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      currentAudio = new Audio(url);
+      currentAudio.onended = () => { URL.revokeObjectURL(url); done(); };
+      currentAudio.onerror = () => { console.log("Audio error"); done(); };
+      await currentAudio.play();
+    } catch (e) {
+      console.log("Voice problem:", e);
+      statusEl.textContent = "I could not play the voice, so I will only show text.";
+      speaking = false;
+      finished = true;
+      if (onDone) onDone();
+    }
+  }
+
   // Speak the text, then call onDone when Nova has finished talking
   function speak(text, onDone) {
-    const done = () => { speaking = false; if (onDone) onDone(); };
-    if (!voiceOn || !("speechSynthesis" in window)) { done(); return; }
+    if (!voiceOn) { if (onDone) onDone(); return; }
 
-    const cfg = LANGS[currentLang];
-    const voice = findVoice(cfg.speech);
-    if (!voice && currentLang !== "en") {
-      statusEl.textContent = "No " + cfg.name + " voice on this device, so I will only show text.";
-      done();
+    stopAudio();
+
+    // Tamil and Hindi always use the server voice
+    if (currentLang !== "en") {
+      speakWithServer(text, onDone);
       return;
     }
 
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = cfg.speech;
-    if (voice) utter.voice = voice;
-    utter.rate = 1;
-    utter.onend = done;
-    utter.onerror = done;
-    speaking = true;
-    window.speechSynthesis.speak(utter);
-  }  function speak(text, onDone) {
+    // English uses the browser voice
+    if (!("speechSynthesis" in window)) { if (onDone) onDone(); return; }
     const done = () => { speaking = false; if (onDone) onDone(); };
-    if (!voiceOn || !("speechSynthesis" in window)) { done(); return; }
-    window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = "en-IN";
     utter.rate = 1;
@@ -290,7 +306,6 @@
     if (conversationOn && STOP_PHRASES.test(text)) {
       stopConversation();
       addMessage("Okay, I have stopped listening. Tap the mic to talk again.", "nova");
-      speak("Okay, I have stopped listening.");
       return;
     }
 
@@ -310,7 +325,7 @@
       reply = data.reply;
       spoken = data.speak || data.reply;
       addMessage(data.reply, "nova", data.open_url);
-            if (data.tools && data.tools.length) {
+      if (data.tools && data.tools.length) {
         const chip = document.createElement("div");
         chip.className = "chip";
         chip.textContent = "Used: " + data.tools.join(", ");
@@ -343,10 +358,7 @@
   voiceToggle.addEventListener("click", () => {
     voiceOn = !voiceOn;
     voiceToggle.textContent = voiceOn ? "🔊 Voice on" : "🔇 Voice off";
-    if (!voiceOn && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      speaking = false;
-    }
+    if (!voiceOn) stopAudio();
   });
 
   // ----- Microphone: continuous conversation -----
@@ -367,8 +379,7 @@
     silentTries = 0;
     micBtn.classList.remove("listening");
     if (recognition) { try { recognition.abort(); } catch (e) {} }
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    speaking = false;
+    stopAudio();
     statusEl.textContent = "";
     micBtn.title = "Tap to start a conversation";
   }
@@ -393,8 +404,7 @@
         conversationOn = true;
         silentTries = 0;
         micBtn.title = "Tap to stop the conversation";
-        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-        speaking = false;
+        stopAudio();
         startListening();
       }
     });
@@ -402,7 +412,7 @@
     recognition.onstart = () => {
       listening = true;
       micBtn.classList.add("listening");
-      statusEl.textContent = "Listening... speak now (tap the mic to stop)";
+      statusEl.textContent = "Listening in " + LANGS[currentLang].name + "... speak now (tap the mic to stop)";
     };
 
     recognition.onresult = (event) => {
@@ -439,7 +449,8 @@
       if (!speaking && !waiting) setTimeout(startListening, 300);
     };
   }
-    // ----- Language switch -----
+
+  // ----- Language switch -----
   const HELLO = {
     en: "Language set to English. Tap the mic to talk.",
     ta: "வணக்கம்! நான் நோவா. மைக்கைத் தட்டி தமிழில் பேசுங்கள்.",
@@ -456,7 +467,7 @@
   });
 
   // ----- Greeting -----
-  addMessage("Hi, I am Nova, an AI voice assistant. Tap the mic to start a conversation, and say stop or tap the mic again to end it. You can also type. Try: what is the time, add note buy milk, or tell me something interesting about space.", "nova");
+  addMessage("Hi, I am Nova, an AI voice assistant. Pick English, Tamil or Hindi at the top, then tap the mic to start a conversation. Say stop or tap the mic again to end it. You can also type. Try: what is the time, add note buy milk, or tell me something interesting about space.", "nova");
 </script>
 </body>
 </html>

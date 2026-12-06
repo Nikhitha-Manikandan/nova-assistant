@@ -1,4 +1,5 @@
 import os
+import time
 import datetime
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
@@ -59,6 +60,15 @@ LANG_RULES = {
 # One conversation history per user: {user_id: [lines]}
 histories = {}
 
+def generate_with_retry(**kwargs):
+    """Try up to 3 times if Gemini says it is busy (503)."""
+    for attempt in range(3):
+        try:
+            return client.models.generate_content(**kwargs)
+        except Exception as e:
+            if attempt == 2 or "503" not in str(e):
+                raise
+            time.sleep(1.5)
 
 def make_tools(user_id, used, links):
     """Create the tools for ONE user. 'used' and 'links' collect what happened."""
@@ -143,9 +153,7 @@ def ask_llm(question, user_id, detailed=False, lang="en"):
                 system_instruction=SYSTEM_PROMPT + rules,
                 tools=make_tools(user_id, used, links),
             )
-        response = client.models.generate_content(
-            model=MODEL_NAME, contents=contents, config=config
-        )
+        response = generate_with_retry(model=MODEL_NAME, contents=contents, config=config)
         answer = (response.text or "").strip() or "Done."
         history.append(f"Nova: {answer}")
         return answer, (links[0] if links else None), used

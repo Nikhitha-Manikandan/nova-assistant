@@ -1,7 +1,9 @@
 import time
 from collections import defaultdict, deque
 
-from flask import Flask, request, jsonify, render_template
+import io
+from flask import Flask, request, jsonify, render_template, Response
+from gtts import gTTS
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -77,6 +79,25 @@ def chat():
     database.log_command(user_id, message, reply)
     return jsonify({"reply": reply, "open_url": url, "tools": tools})
 
+@app.route("/tts", methods=["POST"])
+def tts():
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()[:500]
+    lang = data.get("lang")
+    if lang not in ("ta", "hi") or not text:
+        return jsonify({"error": "bad request"}), 400
 
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "unknown").split(",")[0].strip()
+    if too_many_requests("tts:" + ip):
+        return jsonify({"error": "too many requests"}), 429
+
+    try:
+        buffer = io.BytesIO()
+        gTTS(text=text, lang=lang).write_to_fp(buffer)
+        return Response(buffer.getvalue(), mimetype="audio/mpeg")
+    except Exception as e:
+        print("TTS ERROR:", e)
+        return jsonify({"error": "tts failed"}), 500
+    
 if __name__ == "__main__":
     app.run(debug=True)
