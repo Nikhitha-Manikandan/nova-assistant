@@ -13,6 +13,8 @@ Nova is a chat-style AI assistant you can talk to or type to. Replies appear as 
 - Notes, reminders and command history stored in SQLite, separate for each user
 - Gemini AI fallback for questions the built-in commands cannot answer
 - Rate limiting to protect the shared API key
+Continuous voice conversation: the recogniser restarts after each phrase and pauses while Nova speaks, to avoid echo.
+Recipe mode: detailed answers are shown as text with line breaks, and only a short line is spoken, because long lists are tiring to listen to.
 
 ## How it works
 Browser microphone -> Web Speech API -> Flask server (/chat) -> built-in commands or Gemini -> reply as text -> Browser speech synthesis

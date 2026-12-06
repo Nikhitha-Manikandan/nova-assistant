@@ -89,6 +89,12 @@
     border-bottom-left-radius: 4px;
   }
   .msg a { color: var(--accent); font-weight: 600; display: inline-block; margin-top: 6px; }
+    .chip {
+    align-self: flex-start;
+    margin: -4px 0 0 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
   #status {
     min-height: 22px;
     padding: 0 18px 6px;
@@ -233,6 +239,13 @@
       reply = data.reply;
       spoken = data.speak || data.reply;
       addMessage(data.reply, "nova", data.open_url);
+            if (data.tools && data.tools.length) {
+        const chip = document.createElement("div");
+        chip.className = "chip";
+        chip.textContent = "Used: " + data.tools.join(", ");
+        chat.appendChild(chip);
+        chat.scrollTop = chat.scrollHeight;
+      }
       if (data.open_url) window.open(data.open_url, "_blank");
     } catch (error) {
       reply = "Sorry, I cannot reach the server right now.";
