@@ -2,3 +2,4 @@
 venv/
 nova.db
 __pycache__/
+*.mp3

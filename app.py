@@ -1,7 +1,7 @@
+import io
 import time
 from collections import defaultdict, deque
 
-import io
 from flask import Flask, request, jsonify, render_template, Response
 from gtts import gTTS
 from dotenv import load_dotenv
@@ -9,7 +9,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import database
-from commands import handle_command
 from llm import ask_llm
 
 app = Flask(__name__)
@@ -18,7 +17,6 @@ database.init_db()
 hits = defaultdict(deque)
 LIMIT = 20      # messages allowed
 WINDOW = 60     # per this many seconds
-RECIPE_WORDS = ["recipe", "how to cook", "how to make", "how do i cook", "how do i make", "ingredients for"]
 LANGUAGES = ("en", "ta", "hi")
 
 
@@ -31,6 +29,10 @@ def too_many_requests(key):
         return True
     q.append(now)
     return False
+
+
+def client_ip():
+    return request.headers.get("X-Forwarded-For", request.remote_addr or "unknown").split(",")[0].strip()
 
 
 @app.route("/")
@@ -50,34 +52,15 @@ def chat():
     if not message:
         return jsonify({"reply": "I did not catch that.", "open_url": None}), 400
 
-    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "unknown").split(",")[0].strip()
-    if too_many_requests(ip):
-        return jsonify({"reply": "You are sending messages too fast. Please wait a minute.", "open_url": None}), 429
+    if too_many_requests(client_ip()):
+        return jsonify({"reply": "You are sending messages too fast. Please wait a minute.",
+                        "open_url": None}), 429
 
-    lowered = message.lower()
-    is_note = lowered.startswith("add note") or lowered.startswith("add reminder")
-    if lang == "en" and not is_note and any(w in lowered for w in RECIPE_WORDS):
-        recipe, _, _ = ask_llm(message, user_id, detailed=True)
-        database.log_command(user_id, message, recipe)
-        return jsonify({
-            "reply": recipe,
-            "open_url": None,
-            "tools": [],
-            "speak": "Here is the recipe. You can read the steps on the screen.",
-        })
+    screen, spoken, url, tools = ask_llm(message, user_id, lang)
 
-    # The keyword commands only understand English, so other languages go straight to the AI
-    if lang == "en":
-        reply, url = handle_command(lowered, user_id)
-    else:
-        reply, url = None, None
+    database.log_command(user_id, message, screen)
+    return jsonify({"reply": screen, "speak": spoken, "open_url": url, "tools": tools})
 
-    tools = []
-    if reply is None:
-        reply, url, tools = ask_llm(message, user_id, lang=lang)
-
-    database.log_command(user_id, message, reply)
-    return jsonify({"reply": reply, "open_url": url, "tools": tools})
 
 @app.route("/tts", methods=["POST"])
 def tts():
@@ -87,8 +70,7 @@ def tts():
     if lang not in ("ta", "hi") or not text:
         return jsonify({"error": "bad request"}), 400
 
-    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "unknown").split(",")[0].strip()
-    if too_many_requests("tts:" + ip):
+    if too_many_requests("tts:" + client_ip()):
         return jsonify({"error": "too many requests"}), 429
 
     try:
@@ -98,6 +80,7 @@ def tts():
     except Exception as e:
         print("TTS ERROR:", e)
         return jsonify({"error": "tts failed"}), 500
-    
+
+
 if __name__ == "__main__":
     app.run(debug=True)
