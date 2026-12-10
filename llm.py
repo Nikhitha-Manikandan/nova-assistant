@@ -30,10 +30,19 @@ SYSTEM_PROMPT = (
     "UNDERSTANDING: Many words have more than one meaning, for example python is a programming language "
     "and also a snake. Use the whole conversation to choose the meaning. If it is still unclear, ask "
     "one short question instead of guessing. "
+    "ANSWERING: Answer from your own knowledge first. This includes general knowledge, maths, advice, "
+    "cooking, music, films and famous people. Do NOT use search_wikipedia for these. Use search_wikipedia "
+    "only when the user asks you to look something up or check Wikipedia, or when they ask for a specific "
+    "fact about a lesser-known person or place that you do not know. When you use it, read all the matches "
+    "it returns and pick the one that fits what the user meant. If none fits, say so. "
+    "SONGS, FILMS AND ARTISTS: A song, its singer, its composer, its lyricist, its album and its film are "
+    "different things, so never mix them up. In your answer, say clearly which one you mean, for example "
+    "'The song X from the film Y was sung by Z and composed by W'. If the user's question is about one "
+    "of them, answer about that one and mention the others only if they help. If you are not sure about a "
+    "detail such as the singer, the composer or the year, say you are not sure instead of guessing. "
+    "Never write out song lyrics. Describe the song or its meaning instead. "
     "TOOLS: Use a tool when the user wants to save, read or delete notes or reminders, know the time, "
-    "open a website, or look up facts about a person, place or thing (search_wikipedia). "
-    "When you search, make the topic specific, for example 'Python (programming language)'. "
-    "Answer maths, general knowledge, advice and cooking questions yourself without a tool. "
+    "or open a website. "
     "TRUTH: Only say an action is done if the matching tool ran and reported success. If there is no "
     "tool for what the user asks, say honestly that you cannot do that yet. Notes and reminders are "
     "separate lists: clear_notes never touches reminders, and clear_reminders never touches notes. "
@@ -72,12 +81,17 @@ histories = {}   # {user_id: [Content, Content, ...]}
 last_lang = {}   # {user_id: "en"}
 
 
-def wiki_summary(topic, sentences=3):
-    """Search Wikipedia and return a short summary, or None if nothing found."""
+def first_sentences(text, count):
+    parts = text.split(". ")
+    return ". ".join(parts[:count]).strip()
+
+
+def wiki_summary(topic, matches=3, sentences=2):
+    """Search Wikipedia and return up to 3 matching pages, or None if nothing found."""
     search = requests.get(
         "https://en.wikipedia.org/w/api.php",
         params={"action": "query", "list": "search", "srsearch": topic,
-                "format": "json", "srlimit": 1},
+                "format": "json", "srlimit": matches},
         headers=HEADERS, timeout=8,
     )
     search.raise_for_status()
@@ -85,15 +99,21 @@ def wiki_summary(topic, sentences=3):
     if not results:
         return None
 
-    title = results[0]["title"]
-    page = requests.get(
-        "https://en.wikipedia.org/api/rest_v1/page/summary/" + quote(title),
-        headers=HEADERS, timeout=8,
-    )
-    page.raise_for_status()
-    extract = page.json().get("extract", "")
-    parts = extract.split(". ")
-    return ". ".join(parts[:sentences]).strip()
+    lines = []
+    for item in results[:matches]:
+        title = item["title"]
+        try:
+            page = requests.get(
+                "https://en.wikipedia.org/api/rest_v1/page/summary/" + quote(title),
+                headers=HEADERS, timeout=8,
+            )
+            page.raise_for_status()
+            extract = first_sentences(page.json().get("extract", ""), sentences)
+        except Exception:
+            extract = ""
+        if extract:
+            lines.append(f"{title}: {extract}")
+    return "\n".join(lines) if lines else None
 
 
 def make_tools(user_id, used, links):
@@ -141,7 +161,7 @@ def make_tools(user_id, used, links):
         return datetime.datetime.now(IST).strftime("%A, %d %B %Y, %I:%M %p")
 
     def search_wikipedia(topic: str) -> str:
-        """Look up a short Wikipedia summary about a person, place, concept or thing. Give a specific topic, for example 'Python (programming language)' or 'Python (snake)'."""
+        """Look up Wikipedia. Use ONLY when the user asks to search Wikipedia, or for a specific fact about a lesser-known person or place you do not know. Do not use it for songs, films, music or famous topics you already know. Returns up to 3 matching pages, one per line as 'Title: summary'. Pick the one that matches what the user meant, and say if none fits."""
         used.append("search_wikipedia")
         try:
             return wiki_summary(topic) or "Nothing found."
